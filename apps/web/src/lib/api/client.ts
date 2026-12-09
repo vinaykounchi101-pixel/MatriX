@@ -1,14 +1,33 @@
 import { getWebEnvConfig } from "@/lib/config/env";
 import type {
+  AccountListResponse,
   ApiErrorEnvelope,
   AuthSessionResponse,
+  ContactListResponse,
+  CreatePipelinePayload,
+  CreateStagePayload,
   CurrentUserResponse,
+  CustomFieldDefinition,
   HealthResponse,
+  LeadHistoryEvent,
+  LeadListResponse,
+  LeadPayload,
+  LeadResponse,
+  OpportunityHistoryEvent,
+  OpportunityListResponse,
+  OpportunityPayload,
+  OpportunityResponse,
   OrganizationListItem,
   OrganizationMember,
   OrganizationResponse,
+  PipelineResponse,
+  PipelineStageResponse,
   ReadinessResponse,
   SwitchOrganizationResponse,
+  TeamResponse,
+  TransitionStagePayload,
+  UpdatePipelinePayload,
+  UpdateStagePayload,
   UserResponse,
 } from "@/types/api";
 
@@ -261,6 +280,366 @@ export class MatrixApiClient {
         headers: { "X-Organization-ID": organizationId },
         body: JSON.stringify(payload),
       }
+    );
+  }
+
+  listTeams(organizationId: string): Promise<TeamResponse[]> {
+    return this.request<TeamResponse[]>("/api/v1/teams", {
+      headers: { "X-Organization-ID": organizationId },
+    });
+  }
+
+  listCustomFieldDefinitions(
+    organizationId: string,
+    entityType: string,
+    includeArchived = false
+  ): Promise<CustomFieldDefinition[]> {
+    const query = new URLSearchParams({
+      entity_type: entityType,
+      include_archived: String(includeArchived),
+    });
+    return this.request<CustomFieldDefinition[]>(
+      `/api/v1/custom-fields?${query.toString()}`,
+      {
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  listLeads(
+    organizationId: string,
+    params: {
+      status?: string;
+      lead_status?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<LeadListResponse> {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.lead_status) query.set("lead_status", params.lead_status);
+    if (params.search) query.set("search", params.search);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return this.request<LeadListResponse>(
+      `/api/v1/leads${qs ? `?${qs}` : ""}`,
+      {
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  getLead(organizationId: string, leadId: string): Promise<LeadResponse> {
+    return this.request<LeadResponse>(
+      `/api/v1/leads/${encodeURIComponent(leadId)}`,
+      {
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  createLead(
+    organizationId: string,
+    payload: LeadPayload & { first_name: string }
+  ): Promise<LeadResponse> {
+    return this.request<LeadResponse>("/api/v1/leads", {
+      method: "POST",
+      headers: { "X-Organization-ID": organizationId },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateLead(
+    organizationId: string,
+    leadId: string,
+    payload: LeadPayload
+  ): Promise<LeadResponse> {
+    return this.request<LeadResponse>(
+      `/api/v1/leads/${encodeURIComponent(leadId)}`,
+      {
+        method: "PATCH",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  archiveLead(organizationId: string, leadId: string): Promise<LeadResponse> {
+    return this.request<LeadResponse>(
+      `/api/v1/leads/${encodeURIComponent(leadId)}/archive`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  listLeadHistory(
+    organizationId: string,
+    leadId: string
+  ): Promise<LeadHistoryEvent[]> {
+    return this.request<LeadHistoryEvent[]>(
+      `/api/v1/leads/${encodeURIComponent(leadId)}/history`,
+      {
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  listAccounts(
+    organizationId: string,
+    params: { status?: string; limit?: number; offset?: number } = {}
+  ): Promise<AccountListResponse> {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return this.request<AccountListResponse>(
+      `/api/v1/accounts${qs ? `?${qs}` : ""}`,
+      { headers: { "X-Organization-ID": organizationId } }
+    );
+  }
+
+  listContacts(
+    organizationId: string,
+    params: { status?: string; limit?: number; offset?: number } = {}
+  ): Promise<ContactListResponse> {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return this.request<ContactListResponse>(
+      `/api/v1/contacts${qs ? `?${qs}` : ""}`,
+      { headers: { "X-Organization-ID": organizationId } }
+    );
+  }
+
+  listPipelines(
+    organizationId: string,
+    includeArchived = false
+  ): Promise<PipelineResponse[]> {
+    const query = new URLSearchParams({
+      include_archived: String(includeArchived),
+    });
+    return this.request<PipelineResponse[]>(
+      `/api/v1/pipelines?${query.toString()}`,
+      { headers: { "X-Organization-ID": organizationId } }
+    );
+  }
+
+  createPipeline(
+    organizationId: string,
+    payload: CreatePipelinePayload
+  ): Promise<PipelineResponse> {
+    return this.request<PipelineResponse>("/api/v1/pipelines", {
+      method: "POST",
+      headers: { "X-Organization-ID": organizationId },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updatePipeline(
+    organizationId: string,
+    pipelineId: string,
+    payload: UpdatePipelinePayload
+  ): Promise<PipelineResponse> {
+    return this.request<PipelineResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}`,
+      {
+        method: "PATCH",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  archivePipeline(
+    organizationId: string,
+    pipelineId: string
+  ): Promise<PipelineResponse> {
+    return this.request<PipelineResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/archive`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  createPipelineStage(
+    organizationId: string,
+    pipelineId: string,
+    payload: CreateStagePayload
+  ): Promise<PipelineStageResponse> {
+    return this.request<PipelineStageResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/stages`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  updatePipelineStage(
+    organizationId: string,
+    pipelineId: string,
+    stageId: string,
+    payload: UpdateStagePayload
+  ): Promise<PipelineStageResponse> {
+    return this.request<PipelineStageResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/stages/${encodeURIComponent(stageId)}`,
+      {
+        method: "PATCH",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  reorderPipelineStages(
+    organizationId: string,
+    pipelineId: string,
+    stageIds: string[]
+  ): Promise<PipelineStageResponse[]> {
+    return this.request<PipelineStageResponse[]>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/stages/reorder`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify({ stage_ids: stageIds }),
+      }
+    );
+  }
+
+  deactivatePipelineStage(
+    organizationId: string,
+    pipelineId: string,
+    stageId: string
+  ): Promise<PipelineStageResponse> {
+    return this.request<PipelineStageResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/stages/${encodeURIComponent(stageId)}/deactivate`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  reactivatePipelineStage(
+    organizationId: string,
+    pipelineId: string,
+    stageId: string
+  ): Promise<PipelineStageResponse> {
+    return this.request<PipelineStageResponse>(
+      `/api/v1/pipelines/${encodeURIComponent(pipelineId)}/stages/${encodeURIComponent(stageId)}/reactivate`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  listOpportunities(
+    organizationId: string,
+    params: {
+      status?: string;
+      pipeline_id?: string;
+      stage_id?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<OpportunityListResponse> {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.pipeline_id) query.set("pipeline_id", params.pipeline_id);
+    if (params.stage_id) query.set("stage_id", params.stage_id);
+    if (params.search) query.set("search", params.search);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    return this.request<OpportunityListResponse>(
+      `/api/v1/opportunities${qs ? `?${qs}` : ""}`,
+      { headers: { "X-Organization-ID": organizationId } }
+    );
+  }
+
+  getOpportunity(
+    organizationId: string,
+    opportunityId: string
+  ): Promise<OpportunityResponse> {
+    return this.request<OpportunityResponse>(
+      `/api/v1/opportunities/${encodeURIComponent(opportunityId)}`,
+      { headers: { "X-Organization-ID": organizationId } }
+    );
+  }
+
+  createOpportunity(
+    organizationId: string,
+    payload: OpportunityPayload & { title: string }
+  ): Promise<OpportunityResponse> {
+    return this.request<OpportunityResponse>("/api/v1/opportunities", {
+      method: "POST",
+      headers: { "X-Organization-ID": organizationId },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateOpportunity(
+    organizationId: string,
+    opportunityId: string,
+    payload: OpportunityPayload
+  ): Promise<OpportunityResponse> {
+    return this.request<OpportunityResponse>(
+      `/api/v1/opportunities/${encodeURIComponent(opportunityId)}`,
+      {
+        method: "PATCH",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  transitionOpportunityStage(
+    organizationId: string,
+    opportunityId: string,
+    payload: TransitionStagePayload
+  ): Promise<OpportunityResponse> {
+    return this.request<OpportunityResponse>(
+      `/api/v1/opportunities/${encodeURIComponent(opportunityId)}/transition`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  archiveOpportunity(
+    organizationId: string,
+    opportunityId: string
+  ): Promise<OpportunityResponse> {
+    return this.request<OpportunityResponse>(
+      `/api/v1/opportunities/${encodeURIComponent(opportunityId)}/archive`,
+      {
+        method: "POST",
+        headers: { "X-Organization-ID": organizationId },
+      }
+    );
+  }
+
+  listOpportunityHistory(
+    organizationId: string,
+    opportunityId: string
+  ): Promise<OpportunityHistoryEvent[]> {
+    return this.request<OpportunityHistoryEvent[]>(
+      `/api/v1/opportunities/${encodeURIComponent(opportunityId)}/history`,
+      { headers: { "X-Organization-ID": organizationId } }
     );
   }
 }

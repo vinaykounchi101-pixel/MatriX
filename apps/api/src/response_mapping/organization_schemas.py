@@ -1,7 +1,7 @@
 """Pydantic response schemas for organizations, memberships, and platform admin."""
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel
 
@@ -46,3 +46,36 @@ class OrganizationMemberResponse(BaseModel):
 class PlatformOverviewResponse(BaseModel):
     total_users: int
     total_organizations: int
+
+
+class OrganizationAuditEventResponse(BaseModel):
+    id: str
+    event_type: str
+    actor_user_id: Optional[str]
+    target_type: Optional[str]
+    target_id: Optional[str]
+    outcome: str
+    correlation_id: str
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+class OrganizationAuditListResponse(BaseModel):
+    items: list[OrganizationAuditEventResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class DuplicateRuleResponse(BaseModel):
+    entity_type: str
+    match_field: str
+    is_enabled: bool
+    default_enabled: bool
+    is_mandatory: bool
+    updated_at: Optional[datetime] = None
+
+
+class OrganizationDuplicateRulesResponse(BaseModel):
+    organization_id: str
+    rules: list[DuplicateRuleResponse]

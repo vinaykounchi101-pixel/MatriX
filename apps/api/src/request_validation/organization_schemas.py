@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from backend.platform.authorization import RoleCode
 from src.request_validation.auth_schemas import _validate_email_format
@@ -54,3 +54,17 @@ class UpdateMemberRequest(BaseModel):
 
     role_code: Optional[RoleCode] = None
     status: Optional[str] = Field(default=None, pattern="^(active|suspended|deactivated)$")
+
+
+class DuplicateRuleUpdateItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entity_type: str = Field(min_length=1, max_length=32)
+    match_field: str = Field(min_length=1, max_length=64)
+    is_enabled: StrictBool
+
+
+class UpdateDuplicateRulesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rules: list[DuplicateRuleUpdateItem] = Field(min_length=1, max_length=20)

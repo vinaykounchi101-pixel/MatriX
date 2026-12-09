@@ -135,10 +135,12 @@ class ConflictError(AppError):
     def __init__(
         self,
         message: str = "Operation conflicts with existing state.",
+        *,
+        code: str = "CONFLICT",
         details: Optional[dict[str, Any]] = None,
     ) -> None:
         super().__init__(
-            code="CONFLICT",
+            code=code,
             message=message,
             status_code=409,
             details=details,

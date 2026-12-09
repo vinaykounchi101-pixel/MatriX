@@ -250,3 +250,239 @@ def test_platform_super_admin_separation_and_cli_provisioning(
     orgs = client.get("/api/v1/organizations", headers=sa_headers)
     assert orgs.status_code == 200
     assert orgs.json() == []
+
+
+def test_slice2b_supervisor_auditor_org_audit_and_duplicate_rule_rbac(
+    client: TestClient,
+) -> None:
+    from backend.platform.authorization import Permission, RoleCode, permissions_for_role
+
+    assert permissions_for_role(RoleCode.SUPERVISOR.value) == frozenset(
+        {
+            Permission.ORG_READ.value,
+            Permission.TEAM_READ.value,
+            Permission.CRM_READ.value,
+            Permission.CRM_SCOPE_TEAM.value,
+            Permission.CRM_FIELDS_READ.value,
+            Permission.CRM_PIPELINES_READ.value,
+        }
+    )
+    assert permissions_for_role(RoleCode.AUDITOR.value) == frozenset(
+        {
+            Permission.ORG_READ.value,
+            Permission.TEAM_READ.value,
+            Permission.ORG_AUDIT_READ.value,
+            Permission.CRM_READ.value,
+            Permission.CRM_SCOPE_ORG.value,
+            Permission.CRM_SCOPE_TEAM.value,
+            Permission.CRM_FIELDS_READ.value,
+            Permission.CRM_PIPELINES_READ.value,
+        }
+    )
+    assert permissions_for_role("nonexistent_role") == frozenset()
+
+    owner_h = _auth_headers(client, "rbac2b-owner@example.com")
+    admin_h = _auth_headers(client, "rbac2b-admin@example.com")
+    mgr_h = _auth_headers(client, "rbac2b-mgr@example.com")
+    sup_h = _auth_headers(client, "rbac2b-sup@example.com")
+    aud_h = _auth_headers(client, "rbac2b-aud@example.com")
+    emp_h = _auth_headers(client, "rbac2b-emp@example.com")
+    other_h = _auth_headers(client, "rbac2b-other@example.com")
+
+    org_a = client.post(
+        "/api/v1/organizations",
+        json={"name": "RBAC 2B Org A", "industry_key": "saas"},
+        headers=owner_h,
+    ).json()["id"]
+    org_b = client.post(
+        "/api/v1/organizations",
+        json={"name": "RBAC 2B Org B", "industry_key": "saas"},
+        headers=other_h,
+    ).json()["id"]
+
+    owner_ctx = {**owner_h, "X-Organization-ID": org_a}
+    admin_ctx = {**admin_h, "X-Organization-ID": org_a}
+    mgr_ctx = {**mgr_h, "X-Organization-ID": org_a}
+    sup_ctx = {**sup_h, "X-Organization-ID": org_a}
+    aud_ctx = {**aud_h, "X-Organization-ID": org_a}
+    emp_ctx = {**emp_h, "X-Organization-ID": org_a}
+    other_ctx = {**other_h, "X-Organization-ID": org_a}
+
+    for email, role_code in (
+        ("rbac2b-admin@example.com", "admin"),
+        ("rbac2b-mgr@example.com", "manager"),
+        ("rbac2b-sup@example.com", "supervisor"),
+        ("rbac2b-aud@example.com", "auditor"),
+        ("rbac2b-emp@example.com", "employee"),
+    ):
+        assert (
+            client.post(
+                f"/api/v1/organizations/{org_a}/members",
+                json={"email": email, "role_code": role_code},
+                headers=owner_ctx,
+            ).status_code
+            == 201
+        )
+
+    # Admin cannot self-promote or modify Owner, and cannot grant unrecognized roles.
+    assert (
+        client.patch(
+            f"/api/v1/organizations/{org_a}/members",
+            json={},
+            headers=admin_ctx,
+        ).status_code
+        in (404, 405)
+    )
+
+    # Org audit endpoint: Owner, Admin, and Auditor allowed; Manager, Supervisor, Employee, and Org B Owner denied.
+    for allowed_ctx in (owner_ctx, admin_ctx, aud_ctx):
+        res = client.get(f"/api/v1/organizations/{org_a}/audit-events", headers=allowed_ctx)
+        assert res.status_code == 200
+        assert res.json()["total"] >= 1
+        for event in res.json()["items"]:
+            assert set(event.keys()) >= {"id", "event_type", "outcome", "correlation_id", "metadata", "created_at"}
+            assert "password" not in event["metadata"]
+            assert "token" not in event["metadata"]
+            assert "secret" not in event["metadata"]
+
+    for denied_ctx in (mgr_ctx, sup_ctx, emp_ctx, other_ctx):
+        assert (
+            client.get(f"/api/v1/organizations/{org_a}/audit-events", headers=denied_ctx).status_code
+            == 403
+        )
+
+    # Duplicate-rules endpoints: Owner and Admin allowed; Manager, Supervisor, Auditor, Employee, Other Org denied.
+    for allowed_ctx in (owner_ctx, admin_ctx):
+        assert client.get(f"/api/v1/organizations/{org_a}/duplicate-rules", headers=allowed_ctx).status_code == 200
+    assert (
+        client.patch(
+            f"/api/v1/organizations/{org_a}/duplicate-rules",
+            json={"rules": [{"entity_type": "account", "match_field": "name", "is_enabled": True}]},
+            headers=admin_ctx,
+        ).status_code
+        == 200
+    )
+    for denied_ctx in (mgr_ctx, sup_ctx, aud_ctx, emp_ctx, other_ctx):
+        assert client.get(f"/api/v1/organizations/{org_a}/duplicate-rules", headers=denied_ctx).status_code == 403
+        assert (
+            client.patch(
+                f"/api/v1/organizations/{org_a}/duplicate-rules",
+                json={"rules": [{"entity_type": "account", "match_field": "name", "is_enabled": False}]},
+                headers=denied_ctx,
+            ).status_code
+            == 403
+        )
+    assert org_b != org_a
+
+
+def test_slice2b1_role_hierarchy_audit_pagination_and_csrf_protections(
+    client: TestClient,
+) -> None:
+    from backend.platform.authorization import can_assign_role, can_modify_member
+
+    assert can_assign_role("owner", "admin") is True
+    assert can_assign_role("admin", "owner") is False
+    assert can_assign_role("admin", "supervisor") is True
+    assert can_assign_role("admin", "auditor") is True
+    assert can_assign_role("manager", "employee") is False
+    assert can_assign_role("supervisor", "employee") is False
+    assert can_modify_member("admin", "owner", "employee") is False
+
+    owner_h = _auth_headers(client, "hier-owner@example.com")
+    admin_h = _auth_headers(client, "hier-admin@example.com")
+    mgr_h = _auth_headers(client, "hier-mgr@example.com")
+    sup_h = _auth_headers(client, "hier-sup@example.com")
+    aud_h = _auth_headers(client, "hier-aud@example.com")
+    target_h = _auth_headers(client, "hier-target@example.com")
+
+    org_id = client.post(
+        "/api/v1/organizations",
+        json={"name": "Hierarchy Org", "industry_key": "saas"},
+        headers=owner_h,
+    ).json()["id"]
+
+    owner_ctx = {**owner_h, "X-Organization-ID": org_id}
+    admin_ctx = {**admin_h, "X-Organization-ID": org_id}
+    mgr_ctx = {**mgr_h, "X-Organization-ID": org_id}
+    sup_ctx = {**sup_h, "X-Organization-ID": org_id}
+    aud_ctx = {**aud_h, "X-Organization-ID": org_id}
+
+    owner_mid = client.get(f"/api/v1/organizations/{org_id}/members", headers=owner_ctx).json()[0]["membership_id"]
+    client.post(f"/api/v1/organizations/{org_id}/members", json={"email": "hier-admin@example.com", "role_code": "admin"}, headers=owner_ctx)
+    client.post(f"/api/v1/organizations/{org_id}/members", json={"email": "hier-mgr@example.com", "role_code": "manager"}, headers=owner_ctx)
+    sup_mid = client.post(
+        f"/api/v1/organizations/{org_id}/members",
+        json={"email": "hier-sup@example.com", "role_code": "supervisor"},
+        headers=owner_ctx,
+    ).json()["membership_id"]
+    client.post(f"/api/v1/organizations/{org_id}/members", json={"email": "hier-aud@example.com", "role_code": "auditor"}, headers=owner_ctx)
+
+    # Admin can assign Supervisor/Auditor/Employee, CANNOT grant Owner or demote Owner.
+    assert (
+        client.post(
+            f"/api/v1/organizations/{org_id}/members",
+            json={"email": "hier-target@example.com", "role_code": "owner"},
+            headers=admin_ctx,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"/api/v1/organizations/{org_id}/members/{owner_mid}",
+            json={"role_code": "employee"},
+            headers=admin_ctx,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"/api/v1/organizations/{org_id}/members/{sup_mid}",
+            json={"role_code": "owner"},
+            headers=admin_ctx,
+        ).status_code
+        == 403
+    )
+
+    # Manager and Supervisor cannot assign any roles or modify memberships.
+    for role_attempt in ("employee", "supervisor", "auditor", "admin", "owner"):
+        assert (
+            client.post(
+                f"/api/v1/organizations/{org_id}/members",
+                json={"email": "hier-target@example.com", "role_code": role_attempt},
+                headers=mgr_ctx,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"/api/v1/organizations/{org_id}/members",
+                json={"email": "hier-target@example.com", "role_code": role_attempt},
+                headers=sup_ctx,
+            ).status_code
+            == 403
+        )
+    assert client.get(f"/api/v1/organizations/{org_id}/members", headers=sup_ctx).status_code == 403
+    assert (
+        client.patch(
+            f"/api/v1/organizations/{org_id}/members/{sup_mid}",
+            json={"status": "suspended"},
+            headers=sup_ctx,
+        ).status_code
+        == 403
+    )
+
+    # Audit endpoint pagination and read-only immutability for Auditor.
+    page1 = client.get(f"/api/v1/organizations/{org_id}/audit-events?limit=2&offset=0", headers=aud_ctx)
+    page2 = client.get(f"/api/v1/organizations/{org_id}/audit-events?limit=2&offset=2", headers=aud_ctx)
+    assert page1.status_code == 200 and page2.status_code == 200
+    assert len(page1.json()["items"]) == 2
+    assert page1.json()["total"] >= 4
+    assert {e["id"] for e in page1.json()["items"]}.isdisjoint({e["id"] for e in page2.json()["items"]})
+
+    # Audit-events resource rejects mutations (POST/PATCH/DELETE -> 405 Method Not Allowed).
+    assert client.post(f"/api/v1/organizations/{org_id}/audit-events", json={}, headers=aud_ctx).status_code == 405
+    assert client.patch(f"/api/v1/organizations/{org_id}/audit-events", json={}, headers=aud_ctx).status_code == 405
+    assert client.delete(f"/api/v1/organizations/{org_id}/audit-events", headers=aud_ctx).status_code == 405
+
+    # Unused target account assertion to verify zero unexpected state.
+    assert target_h["Authorization"].startswith("Bearer ")

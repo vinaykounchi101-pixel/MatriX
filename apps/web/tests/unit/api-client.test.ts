@@ -115,5 +115,54 @@ describe("MatrixApiClient", () => {
     expect(init.credentials).toBe("include");
     expect((init.headers as Headers).get("X-CSRF-Token")).toBe("csrf-abc-123");
   });
+
+  it("sends X-Organization-ID and CSRF headers on Lead API calls", async () => {
+    document.cookie = "matrix_csrf_token=csrf-lead-999; path=/";
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "lead-1", first_name: "Ana" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    const client = new MatrixApiClient({
+      baseUrl: "http://127.0.0.1:8000",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    await client.createLead("org-123", {
+      first_name: "Ana",
+      source: "web",
+      custom_fields: { campaign_code: "C1" },
+    });
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:8000/api/v1/leads");
+    const headers = init.headers as Headers;
+    expect(headers.get("X-Organization-ID")).toBe("org-123");
+    expect(headers.get("X-CSRF-Token")).toBe("csrf-lead-999");
+  });
+
+  it("sends X-Organization-ID and CSRF headers on Pipeline and Opportunity API calls", async () => {
+    document.cookie = "matrix_csrf_token=csrf-opp-321; path=/";
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: "opp-1", title: "Enterprise Renewal" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    const client = new MatrixApiClient({
+      baseUrl: "http://127.0.0.1:8000",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    await client.transitionOpportunityStage("org-999", "opp-1", {
+      stage_id: "stage-lost",
+      lost_reason: "Deferred",
+    });
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:8000/api/v1/opportunities/opp-1/transition");
+    const headers = init.headers as Headers;
+    expect(headers.get("X-Organization-ID")).toBe("org-999");
+    expect(headers.get("X-CSRF-Token")).toBe("csrf-opp-321");
+  });
 });
 

@@ -1,14 +1,19 @@
 """Thin HTTP routes for tenant-scoped organization and membership operations."""
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
+from backend.modules.audit.adapters.audit_repository import SqlAlchemyAuditRepository
+from backend.modules.crm.application.duplicate_rule_service import DuplicateRuleService
 from backend.modules.identity_access.domain.tokens import JwtAccessTokenService
 from backend.modules.organization.application.organization_service import (
     OrganizationService,
 )
 from backend.platform.authorization import Permission, permissions_for_role
 from backend.platform.context import TenantContext
+from backend.platform.observability.logging import _redact_mapping
 from src.config.settings import Settings
 from src.middleware.auth import (
     ACCESS_COOKIE_NAME,
@@ -25,10 +30,15 @@ from src.request_validation.organization_schemas import (
     AddMemberRequest,
     CreateOrganizationRequest,
     SwitchOrganizationRequest,
+    UpdateDuplicateRulesRequest,
     UpdateMemberRequest,
     UpdateOrganizationRequest,
 )
 from src.response_mapping.organization_schemas import (
+    DuplicateRuleResponse,
+    OrganizationAuditEventResponse,
+    OrganizationAuditListResponse,
+    OrganizationDuplicateRulesResponse,
     OrganizationListItemResponse,
     OrganizationMemberResponse,
     OrganizationResponse,
@@ -296,4 +306,112 @@ def update_member(
         role_code=view.membership.role_code,
         status=view.membership.status,
         created_at=view.membership.created_at,
+    )
+
+
+@router.get(
+    "/{organization_id}/audit-events",
+    response_model=OrganizationAuditListResponse,
+    summary="List redacted tenant-scoped audit events (Owner/Admin/Auditor)",
+)
+def list_organization_audit_events(
+    event_type: Optional[str] = Query(default=None, max_length=80),
+    target_type: Optional[str] = Query(default=None, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    tenant_ctx: TenantContext = Depends(require_permission(Permission.ORG_AUDIT_READ)),
+    session: Session = Depends(get_db_session),
+) -> OrganizationAuditListResponse:
+    events, total = SqlAlchemyAuditRepository(session).list_for_organization(
+        organization_id=tenant_ctx.organization_id,
+        event_type=event_type,
+        target_type=target_type,
+        limit=limit,
+        offset=offset,
+    )
+    return OrganizationAuditListResponse(
+        items=[
+            OrganizationAuditEventResponse(
+                id=ev.id,
+                event_type=ev.event_type,
+                actor_user_id=ev.actor_user_id,
+                target_type=ev.target_type,
+                target_id=ev.target_id,
+                outcome=ev.outcome,
+                correlation_id=ev.correlation_id,
+                metadata=_redact_mapping(ev.metadata_json or {}),
+                created_at=ev.created_at,
+            )
+            for ev in events
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{organization_id}/duplicate-rules",
+    response_model=OrganizationDuplicateRulesResponse,
+    summary="List organization CRM duplicate-prevention rules (Owner/Admin)",
+)
+def get_organization_duplicate_rules(
+    tenant_ctx: TenantContext = Depends(
+        require_permission(Permission.CRM_DUPLICATE_RULES_READ)
+    ),
+    session: Session = Depends(get_db_session),
+) -> OrganizationDuplicateRulesResponse:
+    rules = DuplicateRuleService(session).get_rules(tenant_ctx)
+    return OrganizationDuplicateRulesResponse(
+        organization_id=tenant_ctx.organization_id,
+        rules=[
+            DuplicateRuleResponse(
+                entity_type=r.entity_type,
+                match_field=r.match_field,
+                is_enabled=r.is_enabled,
+                default_enabled=r.default_enabled,
+                is_mandatory=r.is_mandatory,
+                updated_at=r.updated_at,
+            )
+            for r in rules
+        ],
+    )
+
+
+@router.patch(
+    "/{organization_id}/duplicate-rules",
+    response_model=OrganizationDuplicateRulesResponse,
+    summary="Update organization CRM duplicate-prevention rules (Owner/Admin)",
+)
+def update_organization_duplicate_rules(
+    payload: UpdateDuplicateRulesRequest,
+    request: Request,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    tenant_ctx: TenantContext = Depends(
+        require_permission(Permission.CRM_DUPLICATE_RULES_MANAGE)
+    ),
+    session: Session = Depends(get_db_session),
+) -> OrganizationDuplicateRulesResponse:
+    rules = DuplicateRuleService(session).update_rules(
+        tenant_ctx,
+        actor_user_id=principal.user.id,
+        correlation_id=get_correlation_id(request),
+        updates=[
+            (item.entity_type, item.match_field, bool(item.is_enabled))
+            for item in payload.rules
+        ],
+    )
+    return OrganizationDuplicateRulesResponse(
+        organization_id=tenant_ctx.organization_id,
+        rules=[
+            DuplicateRuleResponse(
+                entity_type=r.entity_type,
+                match_field=r.match_field,
+                is_enabled=r.is_enabled,
+                default_enabled=r.default_enabled,
+                is_mandatory=r.is_mandatory,
+                updated_at=r.updated_at,
+            )
+            for r in rules
+        ],
     )

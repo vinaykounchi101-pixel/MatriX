@@ -2,6 +2,7 @@
 
 from typing import Any, Optional
 
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from backend.modules.audit.adapters.models import AuditEventModel
@@ -39,3 +40,50 @@ class SqlAlchemyAuditRepository:
         )
         self._session.add(event)
         return event
+
+    def list_for_target(
+        self,
+        *,
+        organization_id: str,
+        target_type: str,
+        target_id: str,
+        limit: int = 50,
+    ) -> list[AuditEventModel]:
+        stmt = (
+            select(AuditEventModel)
+            .where(
+                AuditEventModel.organization_id == organization_id,
+                AuditEventModel.target_type == target_type,
+                AuditEventModel.target_id == target_id,
+            )
+            .order_by(AuditEventModel.created_at.desc())
+            .limit(limit)
+        )
+        return list(self._session.scalars(stmt).all())
+
+    def list_for_organization(
+        self,
+        *,
+        organization_id: str,
+        event_type: Optional[str] = None,
+        target_type: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[AuditEventModel], int]:
+        conditions = [AuditEventModel.organization_id == organization_id]
+        if event_type:
+            conditions.append(AuditEventModel.event_type == event_type)
+        if target_type:
+            conditions.append(AuditEventModel.target_type == target_type)
+
+        count_stmt = select(func.count()).select_from(AuditEventModel).where(and_(*conditions))
+        total = int(self._session.scalar(count_stmt) or 0)
+
+        stmt = (
+            select(AuditEventModel)
+            .where(and_(*conditions))
+            .order_by(AuditEventModel.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(self._session.scalars(stmt).all()), total

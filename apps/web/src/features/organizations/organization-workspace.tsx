@@ -299,9 +299,16 @@ export function OrganizationWorkspace() {
                     <span className="font-medium">
                       {activeMembership.organization_name}
                     </span>
-                    <Badge variant="success">
-                      {activeMembership.role_code}
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="success">
+                        {activeMembership.role_code}
+                      </Badge>
+                      <Link href="/leads">
+                        <Button variant="outline" size="sm">
+                          Manage Leads
+                        </Button>
+                      </Link>
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     Industry: {activeMembership.industry_key} · Permissions:{" "}
