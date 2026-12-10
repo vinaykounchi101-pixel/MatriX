@@ -1,7 +1,7 @@
 # MatriX — Technical Architecture & Implementation Reference
 
-**Last Updated:** 2026-12-10 (End-of-Session Sync)  
-**Scope Covered:** P0, P1, P1.1, CRM Slices 1–3, and Supabase PostgreSQL Configuration Hardening + Migration `0009`
+- **Last Updated:** 2026-12-11 (Supabase Initialization Documentation Checkpoint)
+- **Scope Covered:** P0, P1, P1.1, CRM Slices 1–3, Supabase PostgreSQL Configuration Hardening, Migration `0009`, and Initial Development/Staging Supabase Database Initialization
 
 ---
 
@@ -26,6 +26,14 @@
   - `DatabaseConfig` configures `pool_pre_ping=True`, `pool_size=5`, `max_overflow=10`, `pool_timeout=30`, `connect_timeout=3`, `pool_recycle=1800`, and `dispose()` on FastAPI shutdown.
 - **Alembic Environment ([env.py](file:///e:/Projects/MatriX/backend/migrations/env.py)):**
   - `Settings.model_config["env_file"]` is anchored to `apps/api/.env`; `env.py` resolves `DATABASE_URL` through centralized `load_settings()` (zero manual `.env` file reads, clean offline `--sql` fallback when unconfigured).
+- **Environment Separation & Current Reported Database State:**
+  - **Local Development vs. Shared Dev/Staging Supabase:** Local application development continues to use the locally configured development environment. The Supabase PostgreSQL database initialized in this milestone is the separate **development/staging integration database** (`APP_ENV=development` configuration). Production must use a separate Supabase project/database, and development/staging credentials or databases must never be used in production.
+  - **Reported Engine, Transport & Revision State (Execution Report):** Per [MATRIX_SUPABASE_INITIAL_MIGRATION_EXECUTION.md](file:///e:/Projects/MatriX/docs/reports/MATRIX_SUPABASE_INITIAL_MIGRATION_EXECUTION.md) (reported execution evidence), the initialized development/staging Supabase database runs **PostgreSQL 17.12**, connects via SQLAlchemy + `psycopg` v3 (`postgresql+psycopg://`) with mandatory remote TLS (`sslmode=require`), and is at Alembic revision **`20261210_0009` (`20261209_0001`–`20261210_0009` applied)** with `18/18` `public` tables (`17` MatriX tables + `alembic_version`) protected by deny-by-default RLS and revoked `PUBLIC`/`anon`/`authenticated`/`service_role` privileges.
+- **Database Security Limitations & Operational Considerations:**
+  - **Elevated `postgres` Role (`BYPASSRLS`):** The current application connection connects as `postgres`, which holds elevated privileges (`BYPASSRLS`, `CREATEROLE`, `CREATEDB`, `pg_read_all_data`) and owns schema objects. Consequently, while Migration `0009` blocks direct Supabase Data API access (`anon`, `authenticated`, `service_role`), RLS does not constrain FastAPI runtime queries (`TenantScopedRepository` and service-layer RBAC remain authoritative). Before production deployment, DDL ownership (`matrix_migrator`) and least-privilege application execution (`matrix_runtime` without `BYPASSRLS`) must be separated (`FIND-IMP-03`).
+  - **`extensions` Schema Function Defaults (`FIND-IMP-01`):** Schema `extensions` is owned by `postgres`; because `0009` revokes global `PUBLIC EXECUTE` on future functions created by `postgres`, future extensions or functions installed into `extensions` may require explicit `EXECUTE` grants for non-owner roles.
+  - **Append-Only Audit Triggers vs. FKs (`FIND-IMP-02`):** `trg_audit_events_prevent_update_delete` and `trg_audit_events_prevent_truncate` enforce database-level immutability on `public.audit_events`, which blocks `ON DELETE SET NULL` cascading updates triggered by raw SQL hard deletes on referenced `users` or `organizations`. Soft deactivation (`is_active=False`, `status='suspended'`) remains the intended lifecycle pattern.
+  - **Downgrade Baseline Assumptions (`FIND-IMP-04`):** `20261210_0009` downgrade restores baseline `anon`/`authenticated`/`service_role` grants statically; snapshot `pg_default_acl` and `relacl` prior to any future manual ACL changes.
 
 ---
 
