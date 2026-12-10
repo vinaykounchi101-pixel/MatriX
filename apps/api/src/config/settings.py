@@ -1,6 +1,7 @@
 """Centralized environment-driven configuration and startup validation."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal, Optional
 from urllib.parse import urlparse
 
@@ -8,8 +9,9 @@ from pydantic import Field, ValidationError as PydanticValidationError, field_va
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from backend.platform.errors.exceptions import ConfigurationError
+from backend.platform.persistence.database import validate_and_normalize_postgres_url
 
-_ALLOWED_POSTGRES_SCHEMES = {"postgresql", "postgresql+psycopg"}
+_API_ROOT = Path(__file__).resolve().parents[2]
 _ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _PLACEHOLDER_SECRET_PREFIX = "REPLACE_WITH_"
 
@@ -18,7 +20,7 @@ class Settings(BaseSettings):
     """Validated runtime settings for the MatriX FastAPI backend."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_API_ROOT / ".env"),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
@@ -100,15 +102,7 @@ class Settings(BaseSettings):
     @field_validator("DATABASE_URL")
     @classmethod
     def validate_database_url(cls, value: str) -> str:
-        cleaned = value.strip()
-        parsed = urlparse(cleaned)
-        if parsed.scheme not in _ALLOWED_POSTGRES_SCHEMES:
-            raise ValueError(
-                "DATABASE_URL must use a PostgreSQL scheme ('postgresql://' or 'postgresql+psycopg://')."
-            )
-        if not parsed.hostname:
-            raise ValueError("DATABASE_URL must include a database host.")
-        return cleaned
+        return validate_and_normalize_postgres_url(value)
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
@@ -141,7 +135,7 @@ def load_settings() -> Settings:
         raise ConfigurationError(
             message=f"Backend configuration validation failed ({missing_or_invalid}).",
             details={"fields": field_errors},
-        ) from exc
+        ) from None
 
 
 @lru_cache(maxsize=1)
