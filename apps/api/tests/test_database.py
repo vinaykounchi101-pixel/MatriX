@@ -237,7 +237,17 @@ def test_migration_0009_chain_and_offline_postgresql_sql(
     assert "'anon'" in up_sql
     assert "'authenticated'" in up_sql
     assert "'service_role'" in up_sql
-    assert "REVOKE ALL ON TABLES FROM" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM %I" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I" in up_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %I" in up_sql
+    assert "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC" in up_sql
+    assert "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM %I" in up_sql
+    assert "REVOKE ALL ON FUNCTION public.prevent_audit_events_mutation() FROM PUBLIC" in up_sql
+    assert "REVOKE ALL ON FUNCTION public.prevent_audit_events_mutation() FROM %I" in up_sql
     assert "REVOKE ALL ON TABLE public.%I FROM PUBLIC" in up_sql
     assert "CREATE OR REPLACE FUNCTION public.prevent_audit_events_mutation()" in up_sql
     assert "BEFORE UPDATE OR DELETE ON public.audit_events" in up_sql
@@ -253,9 +263,25 @@ def test_migration_0009_chain_and_offline_postgresql_sql(
     assert "DROP FUNCTION IF EXISTS public.prevent_audit_events_mutation();" in down_sql
     for table_name in Base.metadata.tables:
         assert f"ALTER TABLE public.{table_name} DISABLE ROW LEVEL SECURITY;" in down_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT EXECUTE ON FUNCTIONS TO PUBLIC" in down_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT ALL ON TABLES TO %I" in down_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT ALL ON SEQUENCES TO %I" in down_sql
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT ALL ON FUNCTIONS TO %I" in down_sql
+    assert "GRANT ALL ON TABLE public.%I TO %I" in down_sql
+    assert "GRANT ALL ON TABLE public.%I TO PUBLIC" not in down_sql
+    assert "GRANT ALL ON ALL TABLES IN SCHEMA public TO PUBLIC" not in down_sql
     assert "DROP TABLE" not in down_sql
     assert "TRUNCATE" not in down_sql
     assert ";;" not in down_sql
+
+    # Full chain offline generation (base -> head -> base)
+    command.upgrade(cfg, "head", sql=True)
+    full_up_sql = capsys.readouterr().out
+    assert "20261210_0009" in full_up_sql
+
+    command.downgrade(cfg, "20261210_0009:base", sql=True)
+    full_down_sql = capsys.readouterr().out
+    assert "DROP TABLE users;" in full_down_sql
 
 
 

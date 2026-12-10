@@ -51,14 +51,17 @@ def _lockdown_postgresql() -> None:
     tables_literal = ", ".join(f"'{name}'" for name in _MATRIX_TABLES)
     roles_literal = ", ".join(f"'{role}'" for role in _SUPABASE_API_ROLES)
 
-    # 1. Revoke default privileges on future objects created by current migration owner (and `postgres` if distinct)
-    #    for PUBLIC and Supabase Data API roles (anon, authenticated, service_role).
+    # 1. Revoke global PUBLIC EXECUTE default on functions created by current_user
+    #    (PostgreSQL hardwired acldefault grants EXECUTE to PUBLIC globally unless revoked;
+    #    a schema-specific REVOKE does not override global defaults across schemas or aclmerge),
+    #    AND revoke public-schema default privileges for PUBLIC and Supabase Data API roles.
     op.execute(
         f"""
 DO $$
 DECLARE
     target_role text;
 BEGIN
+    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC', current_user);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC', current_user);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC', current_user);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC', current_user);
@@ -211,7 +214,9 @@ $$
     for table_name in reversed(_MATRIX_TABLES):
         op.execute(f"ALTER TABLE public.{table_name} DISABLE ROW LEVEL SECURITY")
 
-    # 3. Restore pre-0009 Supabase role privileges and default privileges cleanly when those roles exist.
+    # 3. Restore pre-0009 global PUBLIC function EXECUTE default (matching PostgreSQL acldefault)
+    #    and schema-specific Supabase role privileges and default privileges cleanly without
+    #    broadening PUBLIC grants beyond the verified pre-migration state or dropping data.
     op.execute(
         f"""
 DO $$
@@ -219,6 +224,8 @@ DECLARE
     tbl text;
     target_role text;
 BEGIN
+    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT EXECUTE ON FUNCTIONS TO PUBLIC', current_user);
+
     FOREACH target_role IN ARRAY ARRAY[{roles_literal}]
     LOOP
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = target_role) THEN
